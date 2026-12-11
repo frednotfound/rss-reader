@@ -6,7 +6,7 @@ export async function hashId(s) {
 }
 
 export async function proxyFetch(url, endpoint = 'fetch') {
-  const r = await fetch(`${WORKER_URL}/${endpoint}?url=${encodeURIComponent(url)}`);
+  const r = await fetch(`${WORKER_URL.replace(/\/+$/, '')}/${endpoint}?url=${encodeURIComponent(url)}`);
   if (!r.ok) throw new Error((await r.text()).slice(0, 120) || `HTTP ${r.status}`);
   return r;
 }
