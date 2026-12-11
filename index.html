@@ -4,7 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>閱讀</title>
-<meta name="theme-color" content="#FAFAFA">
+<meta name="theme-color" content="#F8F6F1">
+<meta name="description" content="個人 RSS 閱讀器">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -43,6 +44,10 @@
     <symbol id="i-export" viewBox="0 0 24 24"><path d="M12 14.5V3.5M8 7.5l4-4 4 4M8 10.5H6.5a1.5 1.5 0 0 0-1.5 1.5v7a1.5 1.5 0 0 0 1.5 1.5h11a1.5 1.5 0 0 0 1.5-1.5v-7a1.5 1.5 0 0 0-1.5-1.5H16"/></symbol>
     <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 4.5h5.5V10M19.5 4.5L11 13M17.5 14v4.5a1.5 1.5 0 0 1-1.5 1.5H6a1.5 1.5 0 0 1-1.5-1.5v-10A1.5 1.5 0 0 1 6 7h4.5"/></symbol>
     <symbol id="i-aa" viewBox="0 0 24 24"><path d="M3 18.5l5-12.5 5 12.5M5 14.5h6M14.5 18.5l3.5-8 3.5 8M15.7 15.8h4.6"/></symbol>
+    <symbol id="i-unread" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="3.5" style="fill:var(--dot,none);stroke:none"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v4.5M12 15.8h.01"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></symbol>
+    <symbol id="i-cup" viewBox="0 0 24 24"><path d="M5 10h11v5a4 4 0 0 1-4 4H9a4 4 0 0 1-4-4zM16 11.5h1.5a2 2 0 0 1 0 4H16M8.5 7c-.8-.9.8-1.6 0-2.5M12 7c-.8-.9.8-1.6 0-2.5"/></symbol>
     <symbol id="i-more" viewBox="0 0 24 24"><path d="M6 12h.01M12 12h.01M18 12h.01" stroke-width="2.6"/></symbol>
   </defs>
 </svg>
@@ -59,6 +64,7 @@
 <div id="app" hidden>
   <aside id="sidebar" class="pane">
     <header class="bar">
+      <button class="icon-btn mid-only" data-action="toggle-sidebar" title="收合側欄  ["><svg><use href="#i-sidebar"/></svg></button>
       <span class="brand">閱讀</span>
       <button class="icon-btn" data-action="add" title="新增訂閱"><svg><use href="#i-plus"/></svg></button>
       <button class="icon-btn" data-action="settings" title="設定"><svg><use href="#i-gear"/></svg></button>
@@ -76,7 +82,7 @@
     </header>
     <div class="search-row" id="searchRow">
       <svg><use href="#i-search"/></svg>
-      <input id="search" type="search" placeholder="搜尋全部文章" autocomplete="off" enterkeyhint="search">
+      <input id="search" type="search" placeholder="搜尋全部文章" aria-label="搜尋全部文章" autocomplete="off" enterkeyhint="search">
       <kbd class="desktop-only">/</kbd>
     </div>
     <div id="progress" class="progress" hidden><i></i></div>
@@ -92,8 +98,9 @@
     <header class="bar">
       <button class="icon-btn mobile-only" data-action="back" title="返回"><svg><use href="#i-back"/></svg></button>
       <span class="bar-title" id="readerSource"></span>
-      <button class="icon-btn" data-action="aa" title="文字樣式"><svg><use href="#i-aa"/></svg></button>
+      <button class="icon-btn" popovertarget="aaPop" title="文字樣式"><svg><use href="#i-aa"/></svg></button>
       <button class="icon-btn desktop-only" data-action="fulltext" title="全文  F"><svg><use href="#i-doc"/></svg></button>
+      <button class="icon-btn desktop-only" data-action="read" title="標為未讀  M"><svg><use href="#i-unread"/></svg></button>
       <button class="icon-btn desktop-only" data-action="star" title="星號  S"><svg><use href="#i-star"/></svg></button>
       <button class="icon-btn desktop-only" data-action="export" title="匯出 Markdown  E"><svg><use href="#i-export"/></svg></button>
       <button class="icon-btn" data-action="open-original" title="開啟原文"><svg><use href="#i-external"/></svg></button>
@@ -105,10 +112,12 @@
       <button class="icon-btn" data-action="prev" title="上一篇"><svg><use href="#i-up"/></svg></button>
       <button class="icon-btn" data-action="next" title="下一篇"><svg><use href="#i-down"/></svg></button>
       <button class="icon-btn" data-action="fulltext" title="全文"><svg><use href="#i-doc"/></svg></button>
+      <button class="icon-btn" data-action="read" title="標為未讀"><svg><use href="#i-unread"/></svg></button>
       <button class="icon-btn" data-action="star" title="星號"><svg><use href="#i-star"/></svg></button>
       <button class="icon-btn" data-action="export" title="匯出 Markdown"><svg><use href="#i-export"/></svg></button>
     </nav>
   </main>
+  <div class="scrim" data-action="toggle-sidebar"></div>
 </div>
 
 <div id="aaPop" class="pop" popover>
@@ -127,7 +136,7 @@
   <form method="dialog" id="formAdd">
     <h3>新增訂閱</h3>
     <div class="row">
-      <input name="url" type="url" placeholder="網站或 RSS 網址" required autocomplete="off">
+      <input name="url" type="url" placeholder="網站或 RSS 網址" aria-label="網站或 RSS 網址" required autocomplete="off">
       <button class="btn" type="button" data-action="discover">偵測</button>
     </div>
     <div id="found" class="found"></div>
@@ -144,6 +153,7 @@
     <label class="field" data-feed-only>資料夾 <input name="folder" list="folderList" placeholder="不分類"></label>
     <label class="check" data-feed-only><input type="checkbox" name="fullText"> 永遠自動載入全文</label>
     <p class="hint" data-feed-only id="feedUrl"></p>
+    <p class="err" data-feed-only id="feedErr"></p>
     <footer>
       <button class="btn danger" type="button" data-action="delete-feed" id="btnDeleteFeed">取消訂閱</button>
       <span class="spacer"></span>
@@ -167,16 +177,16 @@
       <p class="hint">比對標題與摘要。多個關鍵字用逗號分隔；勾選「正則」則視為正則表達式。</p>
       <ul id="rules" class="rules"></ul>
       <div class="rule-add" id="ruleAdd">
-        <input id="rulePattern" placeholder="關鍵字，例如：業配, 抽獎">
+        <input id="rulePattern" aria-label="關鍵字" placeholder="關鍵字，例如：業配, 抽獎">
         <label class="check"><input type="checkbox" id="ruleRegex"> 正則</label>
-        <select id="ruleScope"></select>
-        <select id="ruleAction">
+        <select id="ruleScope" aria-label="套用範圍"></select>
+        <select id="ruleAction" aria-label="處理方式">
           <option value="mute">靜音隱藏</option><option value="fold">折疊降噪</option><option value="star">自動星號</option>
         </select>
         <button class="btn" type="button" data-action="add-rule">新增</button>
       </div>
     </section>
-    <section>
+    <section class="desktop-only">
       <h4>鍵盤快捷鍵</h4>
       <dl class="keys">
         <dt>J / K</dt><dd>下／上一篇</dd><dt>M</dt><dd>切換已讀</dd><dt>S</dt><dd>星號</dd><dt>F</dt><dd>全文</dd>
