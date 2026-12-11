@@ -1,5 +1,5 @@
 // 修改前端檔案後把版本號 +1，使用者下次開啟就會更新
-const VERSION = 'v1';
+const VERSION = 'v2';
 const SHELL = `shell-${VERSION}`, CDN = 'cdn';
 const FILES = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/config.js', 'js/db.js', 'js/feeds.js',
   'js/reader.js', 'js/sync-firebase.js', 'js/sync-local.js', 'manifest.webmanifest', 'icons/icon-192.png'];
