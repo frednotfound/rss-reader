@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>閱讀</title>
+<meta name="theme-color" content="#FAFAFA">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="閱讀">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="css/app.css">
+<script>
+  // 繪製前套用主題，避免閃白
+  try {
+    const p = JSON.parse(localStorage.getItem('rss-prefs')) || {};
+    document.documentElement.dataset.theme = p.theme || 'light';
+  } catch {}
+</script>
+<script type="module" src="js/app.js"></script>
+</head>
+<body data-view="list">
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-sidebar" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M9.5 4.5v15"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4h-4"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M15.5 15.5L20 20"/></symbol>
+    <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 3.8l2.5 5.2 5.6.7-4.1 3.9 1 5.6L12 16.5l-5 2.7 1-5.6-4.1-3.9 5.6-.7z"/></symbol>
+    <symbol id="i-inbox" viewBox="0 0 24 24"><path d="M4 13l2.5-7h11L20 13v5.5H4zM4 13h5l1 2h4l1-2h5"/></symbol>
+    <symbol id="i-today" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2.5"/><path d="M4 10h16M9 3v4M15 3v4"/></symbol>
+    <symbol id="i-chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
+    <symbol id="i-up" viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+    <symbol id="i-doc" viewBox="0 0 24 24"><rect x="5" y="3.5" width="14" height="17" rx="2.5"/><path d="M9 8.5h6M9 12h6M9 15.5h3.5"/></symbol>
+    <symbol id="i-export" viewBox="0 0 24 24"><path d="M12 14.5V3.5M8 7.5l4-4 4 4M8 10.5H6.5a1.5 1.5 0 0 0-1.5 1.5v7a1.5 1.5 0 0 0 1.5 1.5h11a1.5 1.5 0 0 0 1.5-1.5v-7a1.5 1.5 0 0 0-1.5-1.5H16"/></symbol>
+    <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 4.5h5.5V10M19.5 4.5L11 13M17.5 14v4.5a1.5 1.5 0 0 1-1.5 1.5H6a1.5 1.5 0 0 1-1.5-1.5v-10A1.5 1.5 0 0 1 6 7h4.5"/></symbol>
+    <symbol id="i-aa" viewBox="0 0 24 24"><path d="M3 18.5l5-12.5 5 12.5M5 14.5h6M14.5 18.5l3.5-8 3.5 8M15.7 15.8h4.6"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><path d="M6 12h.01M12 12h.01M18 12h.01" stroke-width="2.6"/></symbol>
+  </defs>
+</svg>
+
+<div id="login" class="login" hidden>
+  <div class="login-card">
+    <h1>閱讀</h1>
+    <p>你的個人 RSS 閱讀器</p>
+    <button class="btn primary" data-action="login">使用 Google 登入</button>
+    <p class="login-err" id="loginErr"></p>
+  </div>
+</div>
+
+<div id="app" hidden>
+  <aside id="sidebar" class="pane">
+    <header class="bar">
+      <span class="brand">閱讀</span>
+      <button class="icon-btn" data-action="add" title="新增訂閱"><svg><use href="#i-plus"/></svg></button>
+      <button class="icon-btn" data-action="settings" title="設定"><svg><use href="#i-gear"/></svg></button>
+    </header>
+    <nav id="nav" class="nav"></nav>
+  </aside>
+
+  <section id="listPane" class="pane">
+    <header class="bar">
+      <button class="icon-btn desktop-only" data-action="toggle-sidebar" title="收合側欄  ["><svg><use href="#i-sidebar"/></svg></button>
+      <button class="icon-btn mobile-only" data-action="back" title="返回"><svg><use href="#i-back"/></svg></button>
+      <h2 id="listTitle" class="bar-title">全部未讀</h2>
+      <button class="icon-btn desktop-only" data-action="refresh" title="重新整理  R"><svg><use href="#i-refresh"/></svg></button>
+      <button class="icon-btn desktop-only" data-action="mark-all" title="全部標為已讀"><svg><use href="#i-check"/></svg></button>
+    </header>
+    <div class="search-row" id="searchRow">
+      <svg><use href="#i-search"/></svg>
+      <input id="search" type="search" placeholder="搜尋全部文章" autocomplete="off" enterkeyhint="search">
+      <kbd class="desktop-only">/</kbd>
+    </div>
+    <div id="progress" class="progress" hidden><i></i></div>
+    <ul id="list" class="list"></ul>
+    <nav class="bottom-bar mobile-only">
+      <button class="icon-btn" data-action="search" title="搜尋"><svg><use href="#i-search"/></svg></button>
+      <button class="icon-btn" data-action="refresh" title="重新整理"><svg><use href="#i-refresh"/></svg></button>
+      <button class="icon-btn" data-action="mark-all" title="全部標為已讀"><svg><use href="#i-check"/></svg></button>
+    </nav>
+  </section>
+
+  <main id="readerPane" class="pane">
+    <header class="bar">
+      <button class="icon-btn mobile-only" data-action="back" title="返回"><svg><use href="#i-back"/></svg></button>
+      <span class="bar-title" id="readerSource"></span>
+      <button class="icon-btn" data-action="aa" title="文字樣式"><svg><use href="#i-aa"/></svg></button>
+      <button class="icon-btn desktop-only" data-action="fulltext" title="全文  F"><svg><use href="#i-doc"/></svg></button>
+      <button class="icon-btn desktop-only" data-action="star" title="星號  S"><svg><use href="#i-star"/></svg></button>
+      <button class="icon-btn desktop-only" data-action="export" title="匯出 Markdown  E"><svg><use href="#i-export"/></svg></button>
+      <button class="icon-btn" data-action="open-original" title="開啟原文"><svg><use href="#i-external"/></svg></button>
+    </header>
+    <div id="readerScroll" class="reader-scroll">
+      <article id="reader" class="prose"></article>
+    </div>
+    <nav class="bottom-bar mobile-only">
+      <button class="icon-btn" data-action="prev" title="上一篇"><svg><use href="#i-up"/></svg></button>
+      <button class="icon-btn" data-action="next" title="下一篇"><svg><use href="#i-down"/></svg></button>
+      <button class="icon-btn" data-action="fulltext" title="全文"><svg><use href="#i-doc"/></svg></button>
+      <button class="icon-btn" data-action="star" title="星號"><svg><use href="#i-star"/></svg></button>
+      <button class="icon-btn" data-action="export" title="匯出 Markdown"><svg><use href="#i-export"/></svg></button>
+    </nav>
+  </main>
+</div>
+
+<div id="aaPop" class="pop" popover>
+  <div class="seg" data-pref="theme">
+    <button data-v="light" class="sw-light">亮白</button><button data-v="sepia" class="sw-sepia">暖紙</button><button data-v="dark" class="sw-dark">深色</button>
+  </div>
+  <div class="seg" data-pref="font">
+    <button data-v="serif" class="f-serif">襯線</button><button data-v="sans" class="f-sans">無襯線</button>
+  </div>
+  <label class="range">字級 <input type="range" min="15" max="24" step="1" data-pref="size"></label>
+  <label class="range">行高 <input type="range" min="1.5" max="2.2" step="0.1" data-pref="lh"></label>
+  <label class="check"><input type="checkbox" data-pref="thumbs"> 列表顯示縮圖</label>
+</div>
+
+<dialog id="dlgAdd" class="dlg">
+  <form method="dialog" id="formAdd">
+    <h3>新增訂閱</h3>
+    <div class="row">
+      <input name="url" type="url" placeholder="網站或 RSS 網址" required autocomplete="off">
+      <button class="btn" type="button" data-action="discover">偵測</button>
+    </div>
+    <div id="found" class="found"></div>
+    <label class="field">資料夾 <input name="folder" list="folderList" placeholder="不分類"></label>
+    <p class="err" id="addErr"></p>
+    <footer><button class="btn" type="button" data-action="close">取消</button><button class="btn primary" value="ok" id="btnSubscribe" disabled>訂閱</button></footer>
+  </form>
+</dialog>
+
+<dialog id="dlgFeed" class="dlg">
+  <form method="dialog" id="formFeed">
+    <h3 id="feedDlgTitle">訂閱源設定</h3>
+    <label class="field">名稱 <input name="title" required></label>
+    <label class="field" data-feed-only>資料夾 <input name="folder" list="folderList" placeholder="不分類"></label>
+    <label class="check" data-feed-only><input type="checkbox" name="fullText"> 永遠自動載入全文</label>
+    <p class="hint" data-feed-only id="feedUrl"></p>
+    <footer>
+      <button class="btn danger" type="button" data-action="delete-feed" id="btnDeleteFeed">取消訂閱</button>
+      <span class="spacer"></span>
+      <button class="btn" type="button" data-action="close">取消</button><button class="btn primary" value="ok">儲存</button>
+    </footer>
+  </form>
+</dialog>
+
+<dialog id="dlgSettings" class="dlg wide">
+  <form method="dialog">
+    <h3>設定</h3>
+    <section>
+      <h4>訂閱源</h4>
+      <div class="row">
+        <label class="btn">匯入 OPML<input type="file" accept=".opml,.xml,text/xml" id="opmlFile" hidden></label>
+        <button class="btn" type="button" data-action="export-opml">匯出 OPML</button>
+      </div>
+    </section>
+    <section>
+      <h4>過濾規則</h4>
+      <p class="hint">比對標題與摘要。多個關鍵字用逗號分隔；勾選「正則」則視為正則表達式。</p>
+      <ul id="rules" class="rules"></ul>
+      <div class="rule-add" id="ruleAdd">
+        <input id="rulePattern" placeholder="關鍵字，例如：業配, 抽獎">
+        <label class="check"><input type="checkbox" id="ruleRegex"> 正則</label>
+        <select id="ruleScope"></select>
+        <select id="ruleAction">
+          <option value="mute">靜音隱藏</option><option value="fold">折疊降噪</option><option value="star">自動星號</option>
+        </select>
+        <button class="btn" type="button" data-action="add-rule">新增</button>
+      </div>
+    </section>
+    <section>
+      <h4>鍵盤快捷鍵</h4>
+      <dl class="keys">
+        <dt>J / K</dt><dd>下／上一篇</dd><dt>M</dt><dd>切換已讀</dd><dt>S</dt><dd>星號</dd><dt>F</dt><dd>全文</dd>
+        <dt>E</dt><dd>匯出 Markdown</dd><dt>R</dt><dd>重新整理</dd><dt>[</dt><dd>收合側欄</dd><dt>/</dt><dd>搜尋</dd>
+      </dl>
+    </section>
+    <section>
+      <h4>帳號</h4>
+      <div class="row"><span id="userEmail" class="hint"></span><span class="spacer"></span><button class="btn" type="button" data-action="logout">登出</button></div>
+    </section>
+    <footer><button class="btn primary" type="button" data-action="close">完成</button></footer>
+  </form>
+</dialog>
+
+<datalist id="folderList"></datalist>
+<div id="toast" class="toast" role="status" hidden><span></span><button class="btn link" hidden></button></div>
+</body>
+</html>

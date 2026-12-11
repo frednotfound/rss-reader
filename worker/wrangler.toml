@@ -1,0 +1,7 @@
+# 用指令部署時才需要（npx wrangler deploy）；從 Cloudflare 後台貼程式碼可忽略此檔。
+name = "rss-proxy"
+main = "worker.js"
+compatibility_date = "2025-01-01"
+
+[vars]
+ALLOWED_ORIGINS = "https://frednotfound.github.io"

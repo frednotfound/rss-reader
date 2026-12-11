@@ -1,0 +1,11 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 每個人只能讀寫自己 uid 底下的資料
+    match /users/{uid}/{document=**} {
+      allow read, write: if request.auth != null && request.auth.uid == uid;
+      // 想完全鎖定只有你能用，把上一行換成下一行（填入你的 Google 信箱）：
+      // allow read, write: if request.auth != null && request.auth.uid == uid && request.auth.token.email == "you@gmail.com";
+    }
+  }
+}
