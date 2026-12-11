@@ -8,4 +8,4 @@ export const FIREBASE_CONFIG = {
 };
 
 // Cloudflare Worker 網址（結尾不要加 /）
-export const WORKER_URL = 'https://rss-proxy.YOUR-SUBDOMAIN.workers.dev';
+export const WORKER_URL = 'https://rss-proxy.yuys0122.workers.dev/';
