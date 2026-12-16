@@ -1,7 +1,7 @@
 import * as db from './db.js';
 import { FIREBASE_CONFIG } from './config.js';
 import { hashId, proxyFetch, decodeBody, parseFeed, discover, parseOPML, buildOPML } from './feeds.js';
-import { sanitize, extract, toMarkdown, mdFileName } from './reader.js';
+import { sanitize, extract, original, toMarkdown, mdFileName } from './reader.js';
 
 const sync = await import(FIREBASE_CONFIG.apiKey ? './sync-firebase.js' : './sync-local.js');
 
@@ -21,7 +21,7 @@ const savePrefs = () => localStorage.setItem('rss-prefs', JSON.stringify(prefs))
 
 const S = {
   feeds: new Map(), articles: new Map(), stubs: new Map(), buckets: new Map(), rules: [],
-  view: { type: 'unread' }, list: [], rendered: 0, current: null, full: false, query: '',
+  view: { type: 'unread' }, list: [], rendered: 0, current: null, full: false, orig: false, query: '',
   refreshing: false, lastRefresh: 0, feedErrors: new Map(), pendingFull: new Map(), renderToken: 0,
 };
 
@@ -292,18 +292,21 @@ function renderReaderEmpty() {
   $('#readerSource').textContent = '';
 }
 
-function getFullText(a) {
-  if (S.pendingFull.has(a.id)) return S.pendingFull.get(a.id);
+// 全文與作者原樣式都快取在 IndexedDB，同一篇只抓一次
+function cachedFetch(key, load) {
+  if (S.pendingFull.has(key)) return S.pendingFull.get(key);
   const p = (async () => {
-    const cached = await db.getFull(a.id);
+    const cached = await db.getFull(key);
     if (cached) return cached;
-    const html = await extract(a.link);
-    await db.putFull(a.id, html);
+    const html = await load();
+    await db.putFull(key, html);
     return html;
-  })().finally(() => S.pendingFull.delete(a.id));
-  S.pendingFull.set(a.id, p);
+  })().finally(() => S.pendingFull.delete(key));
+  S.pendingFull.set(key, p);
   return p;
 }
+const getFullText = a => cachedFetch(a.id, () => extract(a.link));
+const getOriginal = a => cachedFetch(`orig:${a.id}`, () => original(a.link));
 
 async function renderReader(a) {
   const token = ++S.renderToken;
@@ -321,11 +324,28 @@ async function renderReader(a) {
   head.append(h1);
   const body = document.createElement('div');
   body.className = 'body';
+  reader.className = 'prose';
   reader.replaceChildren(head, body);
   $('#readerScroll').scrollTop = 0;
   updateReaderButtons();
 
   let html, warn = '';
+  if (S.orig && httpUrl(a.link)) {
+    body.append(note('正在載入作者原樣式…'));
+    try {
+      const page = await getOriginal(a);
+      if (token !== S.renderToken) return;
+      // 不給 allow-same-origin：框架內是不透明來源，碰不到閱讀器的登入與資料
+      const frame = document.createElement('iframe');
+      frame.className = 'orig-frame';
+      frame.setAttribute('sandbox', 'allow-scripts allow-popups allow-popups-to-escape-sandbox');
+      frame.title = a.title;
+      frame.srcdoc = page;
+      reader.classList.add('original');
+      body.replaceChildren(frame);
+      return;
+    } catch (e) { warn = `無法顯示作者原樣式，已改用閱讀器排版：${e.message}`; }
+  }
   if (S.full && httpUrl(a.link)) {
     body.append(note('正在擷取全文…'));
     try { html = await getFullText(a); } catch (e) { warn = `全文擷取失敗：${e.message}`; }
@@ -343,14 +363,17 @@ function updateReaderButtons() {
     b.classList.add('star-btn');
     b.classList.toggle('on', !!a && isStarred(a));
   }
-  for (const b of document.querySelectorAll('[data-action="fulltext"]')) b.classList.toggle('on', !!a && S.full);
+  for (const b of document.querySelectorAll('[data-action="fulltext"]')) b.classList.toggle('on', !!a && S.full && !S.orig);
+  for (const b of document.querySelectorAll('[data-action="original"]')) b.classList.toggle('on', !!a && S.orig);
 }
 
 function openArticle(id) {
   const a = getArticle(id);
   if (!a) return;
   S.current = id;
-  S.full = !!S.feeds.get(a.feedId)?.fullText || !!a.stub;
+  const feed = S.feeds.get(a.feedId);
+  S.full = !!feed?.fullText || !!a.stub;
+  S.orig = !!feed?.original && !a.stub;
   syncItems();
   list.querySelector(`[data-id="${id}"]`)?.scrollIntoView({ block: 'nearest' });
   if (!a.stub && !isRead(a)) setRead(a, true);
@@ -358,7 +381,9 @@ function openArticle(id) {
   renderReader(a);
   // 下一篇也需要全文時先在背景抓，切換時就不用等
   const next = getArticle(S.list[S.list.indexOf(id) + 1]);
-  if (next && !next.stub && S.feeds.get(next.feedId)?.fullText) getFullText(next).catch(() => {});
+  const nextFeed = next && !next.stub && S.feeds.get(next.feedId);
+  if (nextFeed?.original) getOriginal(next).catch(() => {});
+  else if (nextFeed?.fullText) getFullText(next).catch(() => {});
 }
 
 function step(d) {
@@ -372,7 +397,16 @@ function step(d) {
 async function exportMd() {
   const a = current();
   if (!a) return;
-  const mdP = toMarkdown(a, S.feeds.get(a.feedId), reader.querySelector('.body'));
+  // 作者原樣式是框架，改用 RSS 內文（或已擷取的全文）轉 Markdown；
+  // 整段包進 Promise，剪貼簿呼叫前不能有 await（Safari 會視為脫離使用者手勢）
+  const mdP = (async () => {
+    let content = reader.querySelector('.body');
+    if (S.orig) {
+      content = document.createElement('div');
+      content.append(sanitize((await db.getFull(a.id)) || (await db.getBody(a.id)) || '', a.link));
+    }
+    return toMarkdown(a, S.feeds.get(a.feedId), content);
+  })();
   let copied = false;
   try {
     // Safari 要求在使用者手勢當下呼叫剪貼簿，所以先交出 Promise
@@ -556,6 +590,7 @@ function openFeedDialog(key) {
   formFeed.title.value = isFolder ? target : f.title || '';
   formFeed.folder.value = f ? f.folder || '' : '';
   formFeed.fullText.checked = !!f?.fullText;
+  formFeed.original.checked = !!f?.original;
   $('#feedUrl').textContent = f ? f.url : '';
   const del = $('#btnDeleteFeed');
   del.textContent = isFolder ? '解散資料夾' : '取消訂閱';
@@ -570,7 +605,7 @@ function saveFeedDialog() {
     for (const f of S.feeds.values()) if (f.folder === target) sync.saveFeed({ id: f.id, folder: title });
     if (S.view.type === 'folder' && S.view.id === target) S.view.id = title;
   } else {
-    sync.saveFeed({ id: target, title, folder: formFeed.folder.value.trim(), fullText: formFeed.fullText.checked });
+    sync.saveFeed({ id: target, title, folder: formFeed.folder.value.trim(), fullText: formFeed.fullText.checked, original: formFeed.original.checked });
   }
   dlgFeed.close();
 }
@@ -738,7 +773,8 @@ const ACTIONS = {
   search: toggleSearch,
   prev: () => step(-1),
   next: () => step(1),
-  fulltext: () => { const a = current(); if (a) { S.full = !S.full; renderReader(a); } },
+  fulltext: () => { const a = current(); if (a) { S.full = S.orig || !S.full; S.orig = false; renderReader(a); } },
+  original: () => { const a = current(); if (a && !a.stub) { S.orig = !S.orig; renderReader(a); } },
   star: () => { const a = current(); if (a) setStar(a, !isStarred(a)); },
   read: () => { const a = current(); if (a && !a.stub) setRead(a, !isRead(a)); },
   export: exportMd,
@@ -845,7 +881,7 @@ $('#rules').addEventListener('click', e => {
   if (id) sync.saveRules(S.rules.filter(r => r.id !== id));
 });
 
-const KEYS = { j: 'next', k: 'prev', m: 'read', s: 'star', f: 'fulltext', e: 'export', r: 'refresh', '[': 'toggle-sidebar' };
+const KEYS = { j: 'next', k: 'prev', m: 'read', s: 'star', f: 'fulltext', v: 'original', e: 'export', r: 'refresh', '[': 'toggle-sidebar' };
 document.addEventListener('keydown', e => {
   if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
   const t = e.target;

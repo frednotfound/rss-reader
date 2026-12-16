@@ -38,4 +38,6 @@ export const deleteArticles = ids => run(['articles', 'bodies', 'fulltext'], 're
     const store = t.objectStore(s);
     for (const id of ids) store.delete(id);
   }
+  const full = t.objectStore('fulltext');
+  for (const id of ids) full.delete(`orig:${id}`); // 作者原樣式快取
 });
