@@ -14,10 +14,12 @@
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="stylesheet" href="css/app.css">
 <script>
-  // 繪製前套用主題，避免閃白
+  // 繪製前套用主題（含自訂配色），避免閃白
   try {
     const p = JSON.parse(localStorage.getItem('rss-prefs')) || {};
     document.documentElement.dataset.theme = p.theme || 'light';
+    const c = (p.custom || []).find(t => t.id === p.theme);
+    if (c) document.head.append(Object.assign(document.createElement('style'), { id: 'customTheme', textContent: `[data-theme="${c.id}"] { ${c.css} }` }));
   } catch {}
 </script>
 <script type="module" src="js/app.js"></script>
@@ -117,6 +119,7 @@
   <div class="seg" data-pref="theme">
     <button data-v="light" class="sw-light">亮白</button><button data-v="sepia" class="sw-sepia">暖紙</button><button data-v="dark" class="sw-dark">深色</button>
   </div>
+  <div class="seg wrap" data-pref="theme" id="customSeg" hidden></div>
   <div class="seg" data-pref="font">
     <button data-v="serif" class="f-serif">襯線</button><button data-v="sans" class="f-sans">無襯線</button>
   </div>
@@ -177,6 +180,20 @@
           <option value="mute">靜音隱藏</option><option value="fold">折疊降噪</option><option value="star">自動星號</option>
         </select>
         <button class="btn" type="button" data-action="add-rule">新增</button>
+      </div>
+    </section>
+    <section>
+      <h4>自訂配色</h4>
+      <p class="hint">只接受 CSS 變數，一行一個，例如 --bg: #F0F4F0;。沒填的變數沿用亮白主題；深淺色會依 --bg 自動判斷。</p>
+      <ul id="themes" class="rules"></ul>
+      <div class="theme-edit">
+        <input id="themeName" placeholder="名稱，例如：薄荷" maxlength="12" autocomplete="off">
+        <textarea id="themeCss" rows="7" spellcheck="false" autocapitalize="off"></textarea>
+        <div class="row">
+          <span class="spacer"></span>
+          <button class="btn" type="button" data-action="theme-cancel" hidden>取消</button>
+          <button class="btn" type="button" data-action="save-theme">新增</button>
+        </div>
       </div>
     </section>
     <section>

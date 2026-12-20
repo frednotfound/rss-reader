@@ -1,7 +1,7 @@
 import * as db from './db.js';
 import { FIREBASE_CONFIG } from './config.js';
 import { hashId, proxyFetch, decodeBody, parseFeed, discover, parseOPML, buildOPML } from './feeds.js';
-import { sanitize, extract, toMarkdown, mdFileName } from './reader.js';
+import { sanitize, extract, original, toMarkdown, mdFileName } from './reader.js';
 
 const sync = await import(FIREBASE_CONFIG.apiKey ? './sync-firebase.js' : './sync-local.js');
 
@@ -11,23 +11,23 @@ const UNREAD_WINDOW = 30 * DAY; // 更舊的文章預設已讀，所以 60 天�
 const KEEP_AGE = 120 * DAY;
 const PER_FEED = 300;
 const PAGE = 60;
+const THEME_VARS = ['--bg', '--fg', '--fg2', '--fg3', '--line', '--hover', '--active', '--accent', '--accent-soft', '--star', '--danger'];
 
 const prefs = (() => {
-  const d = { theme: 'light', font: 'serif', size: 18, lh: 1.8, thumbs: false, side: true, collapsed: [] };
+  const d = { theme: 'light', font: 'serif', size: 18, lh: 1.8, thumbs: false, side: true, collapsed: [], custom: [] };
   try { return { ...d, ...JSON.parse(localStorage.getItem('rss-prefs')) }; } catch { return d; }
 })();
 const savePrefs = () => localStorage.setItem('rss-prefs', JSON.stringify(prefs));
 
 const S = {
   feeds: new Map(), articles: new Map(), stubs: new Map(), buckets: new Map(), rules: [],
-  view: { type: 'unread' }, list: [], rendered: 0, current: null, full: false, query: '',
+  view: { type: 'unread' }, list: [], rendered: 0, current: null, full: false, orig: false, query: '',
   refreshing: false, lastRefresh: 0, feedErrors: new Map(), pendingFull: new Map(), renderToken: 0,
 };
 
 const list = $('#list'), reader = $('#reader');
 const mq = matchMedia('(max-width: 759px)');
 const isMobile = () => mq.matches;
-const midMq = matchMedia('(min-width: 760px) and (max-width: 1023px)'); // 平板直向：側欄改成抽屜
 const httpUrl = u => (/^https?:\/\//i.test(u || '') ? u : '');
 const getArticle = id => S.articles.get(id) || S.stubs.get(id);
 const current = () => S.current && getArticle(S.current);
@@ -117,14 +117,6 @@ function buildList() {
       : v.type === 'unread' ? '全部讀完了。'
       : v.type === 'starred' ? '還沒有星號文章。在列表向右滑或按 S 加入。'
       : '這裡沒有文章。';
-    if (!S.feeds.size) {
-      // 手機列表頁看不到 ＋，所以直接給按鈕
-      const b = document.createElement('button');
-      b.className = 'btn primary';
-      b.dataset.action = 'add';
-      b.textContent = '新增訂閱';
-      li.append(b);
-    } else if (!q && v.type === 'unread') li.prepend(icon('i-cup'));
     list.append(li);
     return;
   }
@@ -214,17 +206,9 @@ function navRow(key, iconId, name, count, opts = {}) {
   d.className = `nav-item${viewKey() === key && !S.query ? ' active' : ''}`;
   d.dataset.nav = key;
   d.tabIndex = 0;
-  if (d.classList.contains('active')) d.setAttribute('aria-current', 'page');
   if (iconId) d.append(icon(iconId, opts.chev ? 'chev' : ''));
   d.append(span('name', name));
-  if (opts.err) {
-    const e = span('feed-err', '');
-    e.title = `更新失敗：${opts.err}`;
-    e.setAttribute('role', 'img');
-    e.setAttribute('aria-label', e.title);
-    e.append(icon('i-alert'));
-    d.append(e);
-  }
+  if (opts.err) { const e = span('err', ''); e.title = `更新失敗：${opts.err}`; d.append(e); }
   if (count) d.append(span('count', count));
   if (opts.more) {
     const b = document.createElement('button');
@@ -277,15 +261,10 @@ function renderNav() {
     frag.append(box);
   }
   for (const f of groups.get('') || []) frag.append(feedRow(f));
-  // 重畫後把鍵盤焦點放回原本那一列
-  const { nav: navKey, more: moreKey } = nav.contains(document.activeElement) ? document.activeElement.dataset : {};
   nav.replaceChildren(frag);
-  const attr = navKey ? 'nav' : 'more', key = navKey || moreKey;
-  if (key) [...nav.querySelectorAll(`[data-${attr}]`)].find(el => el.dataset[attr] === key)?.focus({ preventScroll: true });
 }
 
 function selectView(key) {
-  setDrawer(false);
   const i = key.indexOf(':');
   S.view = i < 0 ? { type: key } : { type: key.slice(0, i), id: key.slice(i + 1) };
   S.query = '';
@@ -311,21 +290,23 @@ function renderReaderEmpty() {
   if (!isMobile()) d.append(document.createElement('br'), span('', 'J / K 切換文章'));
   reader.replaceChildren(d);
   $('#readerSource').textContent = '';
-  updateReaderButtons();
 }
 
-function getFullText(a) {
-  if (S.pendingFull.has(a.id)) return S.pendingFull.get(a.id);
+// 全文與作者原樣式都快取在 IndexedDB，同一篇只抓一次
+function cachedFetch(key, load) {
+  if (S.pendingFull.has(key)) return S.pendingFull.get(key);
   const p = (async () => {
-    const cached = await db.getFull(a.id);
+    const cached = await db.getFull(key);
     if (cached) return cached;
-    const html = await extract(a.link);
-    await db.putFull(a.id, html);
+    const html = await load();
+    await db.putFull(key, html);
     return html;
-  })().finally(() => S.pendingFull.delete(a.id));
-  S.pendingFull.set(a.id, p);
+  })().finally(() => S.pendingFull.delete(key));
+  S.pendingFull.set(key, p);
   return p;
 }
+const getFullText = a => cachedFetch(a.id, () => extract(a.link));
+const getOriginal = a => cachedFetch(`orig:${a.id}`, () => original(a.link));
 
 async function renderReader(a) {
   const token = ++S.renderToken;
@@ -343,11 +324,28 @@ async function renderReader(a) {
   head.append(h1);
   const body = document.createElement('div');
   body.className = 'body';
+  reader.className = 'prose';
   reader.replaceChildren(head, body);
   $('#readerScroll').scrollTop = 0;
   updateReaderButtons();
 
   let html, warn = '';
+  if (S.orig && httpUrl(a.link)) {
+    body.append(note('正在載入作者原樣式…'));
+    try {
+      const page = await getOriginal(a);
+      if (token !== S.renderToken) return;
+      // 不給 allow-same-origin：框架內是不透明來源，碰不到閱讀器的登入與資料
+      const frame = document.createElement('iframe');
+      frame.className = 'orig-frame';
+      frame.setAttribute('sandbox', 'allow-scripts allow-popups allow-popups-to-escape-sandbox');
+      frame.title = a.title;
+      frame.srcdoc = page;
+      reader.classList.add('original');
+      body.replaceChildren(frame);
+      return;
+    } catch (e) { warn = `無法顯示作者原樣式，已改用閱讀器排版：${e.message}`; }
+  }
   if (S.full && httpUrl(a.link)) {
     body.append(note('正在擷取全文…'));
     try { html = await getFullText(a); } catch (e) { warn = `全文擷取失敗：${e.message}`; }
@@ -365,27 +363,17 @@ function updateReaderButtons() {
     b.classList.add('star-btn');
     b.classList.toggle('on', !!a && isStarred(a));
   }
-  for (const b of document.querySelectorAll('[data-action="fulltext"]')) b.classList.toggle('on', !!a && S.full);
-  const unread = !!a && !a.stub && !isRead(a);
-  for (const b of document.querySelectorAll('[data-action="read"]')) {
-    b.classList.toggle('on', unread);
-    b.title = `${unread ? '標為已讀' : '標為未讀'}${isMobile() ? '' : '  M'}`;
-  }
-  // 沒有文章或這篇不適用時，按鈕顯示為不能按
-  const usable = { star: !!a, export: !!a, read: !!a && !a.stub, fulltext: !!httpUrl(a?.link), 'open-original': !!httpUrl(a?.link) };
-  for (const [action, ok] of Object.entries(usable)) {
-    for (const b of document.querySelectorAll(`#readerPane [data-action="${action}"]`)) {
-      b.disabled = !ok;
-      if (action === 'star' || action === 'fulltext') b.setAttribute('aria-pressed', b.classList.contains('on'));
-    }
-  }
+  for (const b of document.querySelectorAll('[data-action="fulltext"]')) b.classList.toggle('on', !!a && S.full && !S.orig);
+  for (const b of document.querySelectorAll('[data-action="original"]')) b.classList.toggle('on', !!a && S.orig);
 }
 
 function openArticle(id) {
   const a = getArticle(id);
   if (!a) return;
   S.current = id;
-  S.full = !!S.feeds.get(a.feedId)?.fullText || !!a.stub;
+  const feed = S.feeds.get(a.feedId);
+  S.full = !!feed?.fullText || !!a.stub;
+  S.orig = !!feed?.original && !a.stub;
   syncItems();
   list.querySelector(`[data-id="${id}"]`)?.scrollIntoView({ block: 'nearest' });
   if (!a.stub && !isRead(a)) setRead(a, true);
@@ -393,7 +381,9 @@ function openArticle(id) {
   renderReader(a);
   // 下一篇也需要全文時先在背景抓，切換時就不用等
   const next = getArticle(S.list[S.list.indexOf(id) + 1]);
-  if (next && !next.stub && S.feeds.get(next.feedId)?.fullText) getFullText(next).catch(() => {});
+  const nextFeed = next && !next.stub && S.feeds.get(next.feedId);
+  if (nextFeed?.original) getOriginal(next).catch(() => {});
+  else if (nextFeed?.fullText) getFullText(next).catch(() => {});
 }
 
 function step(d) {
@@ -407,7 +397,16 @@ function step(d) {
 async function exportMd() {
   const a = current();
   if (!a) return;
-  const mdP = toMarkdown(a, S.feeds.get(a.feedId), reader.querySelector('.body'));
+  // 作者原樣式是框架，改用 RSS 內文（或已擷取的全文）轉 Markdown；
+  // 整段包進 Promise，剪貼簿呼叫前不能有 await（Safari 會視為脫離使用者手勢）
+  const mdP = (async () => {
+    let content = reader.querySelector('.body');
+    if (S.orig) {
+      content = document.createElement('div');
+      content.append(sanitize((await db.getFull(a.id)) || (await db.getBody(a.id)) || '', a.link));
+    }
+    return toMarkdown(a, S.feeds.get(a.feedId), content);
+  })();
   let copied = false;
   try {
     // Safari 要求在使用者手勢當下呼叫剪貼簿，所以先交出 Promise
@@ -529,7 +528,6 @@ function markAllRead() {
 const dlgAdd = $('#dlgAdd'), formAdd = $('#formAdd');
 
 function openAdd() {
-  setDrawer(false);
   formAdd.reset();
   $('#found').textContent = '';
   $('#addErr').textContent = '';
@@ -544,8 +542,6 @@ async function runDiscover() {
   const box = $('#found');
   $('#addErr').textContent = '';
   box.textContent = '偵測中…';
-  const btn = formAdd.querySelector('[data-action="discover"]');
-  btn.disabled = true;
   try {
     const feeds = await discover(url);
     box.textContent = '';
@@ -564,7 +560,7 @@ async function runDiscover() {
   } catch (e) {
     box.textContent = '';
     $('#addErr').textContent = e.message;
-  } finally { btn.disabled = false; }
+  }
 }
 
 async function subscribe() {
@@ -585,7 +581,6 @@ async function subscribe() {
 const dlgFeed = $('#dlgFeed'), formFeed = $('#formFeed');
 
 function openFeedDialog(key) {
-  setDrawer(false);
   const isFolder = key.startsWith('folder:');
   const target = key.slice(key.indexOf(':') + 1);
   const f = !isFolder && S.feeds.get(target);
@@ -595,9 +590,8 @@ function openFeedDialog(key) {
   formFeed.title.value = isFolder ? target : f.title || '';
   formFeed.folder.value = f ? f.folder || '' : '';
   formFeed.fullText.checked = !!f?.fullText;
+  formFeed.original.checked = !!f?.original;
   $('#feedUrl').textContent = f ? f.url : '';
-  const err = f && S.feedErrors.get(f.id);
-  $('#feedErr').textContent = err ? `上次更新失敗：${err}` : '';
   const del = $('#btnDeleteFeed');
   del.textContent = isFolder ? '解散資料夾' : '取消訂閱';
   delete del.dataset.armed;
@@ -611,13 +605,13 @@ function saveFeedDialog() {
     for (const f of S.feeds.values()) if (f.folder === target) sync.saveFeed({ id: f.id, folder: title });
     if (S.view.type === 'folder' && S.view.id === target) S.view.id = title;
   } else {
-    sync.saveFeed({ id: target, title, folder: formFeed.folder.value.trim(), fullText: formFeed.fullText.checked });
+    sync.saveFeed({ id: target, title, folder: formFeed.folder.value.trim(), fullText: formFeed.fullText.checked, original: formFeed.original.checked });
   }
   dlgFeed.close();
 }
 
 async function deleteFromDialog(btn) {
-  // 按兩次才執行，取代原生確認視窗
+  // 按兩次才執行，取代 confirm() 對話框
   if (!btn.dataset.armed) {
     btn.dataset.armed = '1';
     btn.textContent = '再按一次確認';
@@ -668,7 +662,7 @@ function renderRules() {
     del.className = 'icon-btn';
     del.dataset.delRule = r.id;
     del.title = '刪除';
-    del.append(icon('i-close'));
+    del.textContent = '×';
     li.append(code, span('', scopeLabel(r.scope)), span('', ACTION_LABEL[r.action]), del);
     return li;
   }));
@@ -696,10 +690,11 @@ let serifLoaded = false;
 function applyPrefs() {
   const root = document.documentElement;
   root.dataset.theme = prefs.theme;
+  applyCustomTheme();
   root.style.setProperty('--read-font', prefs.font === 'sans' ? 'var(--sans)' : 'var(--serif)');
   root.style.setProperty('--fs', `${prefs.size}px`);
   root.style.setProperty('--lh', prefs.lh);
-  document.querySelector('meta[name="theme-color"]').content = getComputedStyle(root).getPropertyValue('--bg').trim(); // 跟著 app.css 的主題色
+  document.querySelector('meta[name="theme-color"]').content = getComputedStyle(root).getPropertyValue('--bg').trim();
   document.body.classList.toggle('side-collapsed', !prefs.side);
   // 沒有內建宋體的系統（Windows、Android）才會真的下載字型檔
   if (prefs.font === 'serif' && !serifLoaded) {
@@ -709,11 +704,7 @@ function applyPrefs() {
     }));
   }
   const pop = $('#aaPop');
-  for (const seg of pop.querySelectorAll('.seg')) for (const b of seg.children) {
-    const on = prefs[seg.dataset.pref] === b.dataset.v;
-    b.classList.toggle('on', on);
-    b.setAttribute('aria-pressed', on);
-  }
+  for (const seg of pop.querySelectorAll('.seg')) for (const b of seg.children) b.classList.toggle('on', prefs[seg.dataset.pref] === b.dataset.v);
   for (const input of pop.querySelectorAll('input[data-pref]')) {
     if (input.type === 'checkbox') input.checked = prefs[input.dataset.pref];
     else input.value = prefs[input.dataset.pref];
@@ -727,6 +718,86 @@ function setPref(key, value) {
   if (key === 'thumbs') buildList();
 }
 
+/* ---------- 自訂配色 ---------- */
+let editingTheme = null;
+
+function applyCustomTheme() {
+  const t = prefs.custom.find(c => c.id === prefs.theme);
+  let el = $('#customTheme');
+  if (!t) return el?.remove();
+  if (!el) document.head.append(el = Object.assign(document.createElement('style'), { id: 'customTheme' }));
+  el.textContent = `[data-theme="${t.id}"] { ${t.css} }`;
+}
+
+// 依背景亮度決定 color-scheme，讓捲軸與表單元件跟著深淺
+function isDark(color) {
+  const probe = document.createElement('i');
+  probe.style.color = color || '';
+  if (!probe.style.color) return false;
+  document.body.append(probe);
+  const [r, g, b] = getComputedStyle(probe).color.match(/[\d.]+/g).map(Number);
+  probe.remove();
+  return r * .299 + g * .587 + b * .114 < 128;
+}
+
+// 只收 --變數，並擋掉 { } < 與換行，避免跳出宣告區塊改到版面
+function parseThemeCss(text) {
+  const vars = [...text.matchAll(/(--[\w-]+)\s*:\s*([^;{}<\n]+)/g)];
+  if (!vars.length) return '';
+  const bg = vars.findLast(m => m[1] === '--bg')?.[2].trim();
+  return [...vars.map(m => `${m[1]}: ${m[2].trim()};`), `color-scheme: ${isDark(bg) ? 'dark' : 'light'};`].join('\n');
+}
+
+function renderThemes() {
+  const seg = $('#customSeg');
+  seg.hidden = !prefs.custom.length;
+  seg.replaceChildren(...prefs.custom.map(t => {
+    const b = Object.assign(document.createElement('button'), { textContent: t.name, title: t.name });
+    b.dataset.v = t.id;
+    return b;
+  }));
+  $('#themes').replaceChildren(...prefs.custom.map(t => {
+    const li = document.createElement('li'), name = document.createElement('code');
+    const edit = Object.assign(document.createElement('button'), { type: 'button', className: 'btn link', textContent: '編輯' });
+    const del = Object.assign(document.createElement('button'), { type: 'button', className: 'icon-btn', title: '刪除', textContent: '×' });
+    name.textContent = t.name;
+    edit.dataset.editTheme = del.dataset.delTheme = t.id;
+    li.append(name, edit, del);
+    return li;
+  }));
+}
+
+// 沒在編輯時，預先帶入目前主題的變數當範本
+function resetThemeForm(t) {
+  editingTheme = t?.id || null;
+  const cs = getComputedStyle(document.documentElement);
+  $('#themeName').value = t?.name || '';
+  $('#themeCss').value = t ? t.css.replace(/\n?color-scheme:[^;]*;/, '') : THEME_VARS.map(v => `${v}: ${cs.getPropertyValue(v).trim()};`).join('\n');
+  $('[data-action="save-theme"]').textContent = t ? '儲存' : '新增';
+  $('[data-action="theme-cancel"]').hidden = !t;
+}
+
+function saveTheme() {
+  const name = $('#themeName').value.trim(), css = parseThemeCss($('#themeCss').value);
+  if (!name) return $('#themeName').focus();
+  if (!css) return toast('沒有讀到 CSS 變數，格式例如 --bg: #F0F4F0;');
+  const t = { id: editingTheme || `c-${Date.now().toString(36)}`, name, css };
+  prefs.custom = editingTheme ? prefs.custom.map(c => (c.id === t.id ? t : c)) : [...prefs.custom, t];
+  renderThemes();
+  setPref('theme', t.id);
+  resetThemeForm();
+  toast(`已套用「${name}」`);
+}
+
+function deleteTheme(id) {
+  const t = prefs.custom.find(c => c.id === id);
+  if (!confirm(`刪除配色「${t.name}」？`)) return;
+  prefs.custom = prefs.custom.filter(c => c !== t);
+  if (editingTheme === id) resetThemeForm();
+  renderThemes();
+  setPref('theme', prefs.theme === id ? 'light' : prefs.theme);
+}
+
 /* ---------- 手機分層導覽 ---------- */
 const setView = v => { document.body.dataset.view = v; };
 function go(v) {
@@ -735,39 +806,6 @@ function go(v) {
   setView(v);
 }
 addEventListener('popstate', e => setView(e.state?.v || 'list'));
-
-/* ---------- 平板側欄抽屜 ---------- */
-const drawerOpen = () => document.body.classList.contains('drawer-open');
-function setDrawer(on) {
-  if (on === drawerOpen()) return;
-  const trigger = $('#listPane [data-action="toggle-sidebar"]');
-  document.body.classList.toggle('drawer-open', on);
-  $('#listPane').inert = $('#readerPane').inert = on; // 抽屜開著時，後面的內容不能操作
-  trigger.setAttribute('aria-expanded', on);
-  (on ? $('#sidebar .mid-only') : trigger).focus({ preventScroll: true });
-}
-midMq.addEventListener('change', () => setDrawer(false));
-
-/* ---------- 點視窗外面關閉 ---------- */
-// 有未儲存內容時，第一次先提醒、第二次才關
-const formState = d => (d.id === 'dlgSettings' ? $('#rulePattern').value
-  : [...d.querySelectorAll('input')].filter(i => i.type !== 'radio').map(i => (i.type === 'checkbox' ? i.checked : i.value)).join('\n'));
-for (const d of document.querySelectorAll('dialog')) {
-  let initial = '', warned = false, downOutside = false;
-  new MutationObserver(() => {
-    if (d.open) { initial = formState(d); warned = false; d.append($('#toast')); } // 還在顯示的提示也一起移到最上層
-  }).observe(d, { attributeFilter: ['open'] });
-  d.addEventListener('pointerdown', e => { downOutside = e.target === d; });
-  d.addEventListener('click', e => {
-    if (e.target !== d || !downOutside) return; // 在輸入框拖曳選字、放開時滑到外面不算
-    if (formState(d) !== initial && !warned) {
-      warned = true;
-      return toast('內容還沒儲存，再點一次外面就會關閉');
-    }
-    d.close();
-  });
-  d.addEventListener('close', () => document.body.append($('#toast')));
-}
 
 /* ---------- UI 更新排程 ---------- */
 let uiQueued = false;
@@ -785,9 +823,6 @@ function scheduleUI() {
 let toastTimer;
 function toast(msg, action) {
   const t = $('#toast'), b = t.querySelector('button');
-  // 視窗開著時要放進視窗裡，否則會被遮罩蓋住、按不到
-  const host = document.querySelector('dialog[open]') || document.body;
-  if (t.parentElement !== host) host.append(t);
   t.firstElementChild.textContent = msg;
   b.hidden = !action;
   if (action) {
@@ -810,29 +845,27 @@ const ACTIONS = {
   login: () => sync.login().catch(e => { $('#loginErr').textContent = e.message; }),
   logout: () => sync.logout().then(() => location.reload()),
   add: openAdd,
-  settings: () => { setDrawer(false); renderRules(); $('#dlgSettings').showModal(); },
+  settings: () => { renderRules(); resetThemeForm(); $('#dlgSettings').showModal(); },
   close: b => b.closest('dialog').close(),
-  'toggle-sidebar': () => (midMq.matches ? setDrawer(!drawerOpen()) : setPref('side', !prefs.side)),
+  'toggle-sidebar': () => setPref('side', !prefs.side),
   back: () => history.back(),
   refresh: () => refreshAll(true),
   'mark-all': markAllRead,
   search: toggleSearch,
   prev: () => step(-1),
   next: () => step(1),
-  fulltext: () => { const a = current(); if (a) { S.full = !S.full; renderReader(a); } },
+  fulltext: () => { const a = current(); if (a) { S.full = S.orig || !S.full; S.orig = false; renderReader(a); } },
+  original: () => { const a = current(); if (a && !a.stub) { S.orig = !S.orig; renderReader(a); } },
   star: () => { const a = current(); if (a) setStar(a, !isStarred(a)); },
-  read: () => {
-    const a = current();
-    if (!a || a.stub) return;
-    const v = !isRead(a);
-    setRead(a, v);
-    if (isMobile()) toast(v ? '已標為已讀' : '已標為未讀'); // 手機看不到列表的未讀點，給個提示
-  },
+  read: () => { const a = current(); if (a && !a.stub) setRead(a, !isRead(a)); },
   export: exportMd,
   'open-original': () => { const u = httpUrl(current()?.link); if (u) open(u, '_blank', 'noopener'); },
+  aa: () => $('#aaPop').togglePopover(),
   discover: runDiscover,
   'delete-feed': deleteFromDialog,
   'add-rule': addRule,
+  'save-theme': saveTheme,
+  'theme-cancel': () => resetThemeForm(),
   'export-opml': () => download(new File([buildOPML([...S.feeds.values()])], 'subscriptions.opml', { type: 'text/x-opml' })),
 };
 
@@ -930,8 +963,17 @@ $('#rules').addEventListener('click', e => {
   const id = e.target.closest('[data-del-rule]')?.dataset.delRule;
   if (id) sync.saveRules(S.rules.filter(r => r.id !== id));
 });
+$('#themes').addEventListener('click', e => {
+  const b = e.target.closest('[data-edit-theme], [data-del-theme]');
+  if (!b) return;
+  if (b.dataset.delTheme) return deleteTheme(b.dataset.delTheme);
+  resetThemeForm(prefs.custom.find(t => t.id === b.dataset.editTheme));
+  $('#themeCss').focus();
+});
+// 表單裡有其他 submit 按鈕，Enter 會誤觸，改成直接儲存
+$('#themeName').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); saveTheme(); } });
 
-const KEYS = { j: 'next', k: 'prev', m: 'read', s: 'star', f: 'fulltext', e: 'export', r: 'refresh', '[': 'toggle-sidebar' };
+const KEYS = { j: 'next', k: 'prev', m: 'read', s: 'star', f: 'fulltext', v: 'original', e: 'export', r: 'refresh', '[': 'toggle-sidebar' };
 document.addEventListener('keydown', e => {
   if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
   const t = e.target;
@@ -942,10 +984,6 @@ document.addEventListener('keydown', e => {
     return;
   }
   if (document.querySelector('dialog[open]')) return;
-  if (drawerOpen() && e.key !== '[') {
-    if (e.key === 'Escape') setDrawer(false);
-    return;
-  }
   if (e.key === '/') {
     e.preventDefault();
     document.body.classList.add('searching');
@@ -959,6 +997,7 @@ document.addEventListener('keydown', e => {
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && S.ready) maybeRefresh(); });
 
 /* ---------- 啟動 ---------- */
+renderThemes();
 applyPrefs();
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');
 
