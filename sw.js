@@ -1,6 +1,6 @@
 // 修改前端檔案後把版本號 +1，使用者下次開啟就會更新
-const VERSION = 'v4';
-const SHELL = `shell-${VERSION}`, CDN = 'cdn';
+const VERSION = 'v5';
+const SHELL = `rss-shell-${VERSION}`, CDN = 'rss-cdn';
 const FILES = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/config.js', 'js/db.js', 'js/feeds.js',
   'js/reader.js', 'js/sync-firebase.js', 'js/sync-local.js', 'manifest.webmanifest', 'icons/icon-192.png'];
 const CDN_HOSTS = ['www.gstatic.com', 'cdn.jsdelivr.net', 'fonts.googleapis.com', 'fonts.gstatic.com'];
@@ -11,7 +11,7 @@ self.addEventListener('install', e => {
 
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys()
-    .then(keys => Promise.all(keys.filter(k => k !== SHELL && k !== CDN).map(k => caches.delete(k))))
+    .then(keys => Promise.all(keys.filter(k => /^(rss-|shell-v|cdn$)/.test(k) && k !== SHELL && k !== CDN).map(k => caches.delete(k))))
     .then(() => self.clients.claim()));
 });
 

@@ -6,7 +6,8 @@ export async function hashId(s) {
 }
 
 export async function proxyFetch(url, endpoint = 'fetch') {
-  const r = await fetch(`${WORKER_URL.replace(/\/+$/, '')}/${endpoint}?url=${encodeURIComponent(url)}`);
+  const r = await fetch(`${WORKER_URL.replace(/\/+$/, '')}/${endpoint}?url=${encodeURIComponent(url)}`, { signal: AbortSignal.timeout(20000) })
+    .catch(() => { throw new Error('連不上伺服器，請檢查網路後再試一次'); });
   if (!r.ok) throw new Error((await r.text()).slice(0, 120) || `HTTP ${r.status}`);
   return r;
 }
@@ -70,11 +71,12 @@ export async function parseFeed(xml, feedUrl, feedId) {
   const siteUrl = atom ? atomLink(ch, feedUrl) : rssLink(ch, feedUrl);
   const nodes = atom ? [...root.children].filter(c => c.localName === 'entry') : [...root.getElementsByTagNameNS('*', 'item')];
   const now = Date.now();
+  const linkOf = it => (atom ? atomLink(it, feedUrl) : rssLink(it, feedUrl));
+  const byLink = Map.groupBy(nodes, linkOf); // Podcast 常讓每一集連到同一頁，這時改用 guid 區分
 
   const items = await Promise.all(nodes.map(async (it, i) => {
     const guid = txt(it, 'guid', 'id');
-    const link = (atom ? atomLink(it, feedUrl) : rssLink(it, feedUrl))
-      || (/^https?:/.test(guid) ? guid : '');
+    const own = linkOf(it), link = own || (/^https?:/.test(guid) ? guid : '');
     // RSS 的 media:content 也叫 content，只有 Atom 才把 <content> 當內文
     const content = rawContent(kid(it, 'encoded')) || (atom ? rawContent(kid(it, 'content')) : '')
       || rawContent(kid(it, 'description', 'summary'));
@@ -83,7 +85,7 @@ export async function parseFeed(xml, feedUrl, feedId) {
     const authorEl = kid(it, 'creator', 'author');
     const title = stripTags(txt(it, 'title')) || '（無標題）';
     return {
-      id: await hashId(link || guid || title + i),
+      id: await hashId((byLink.get(own).length === 1 || !guid) && link || guid || title + i),
       feedId,
       title,
       link,

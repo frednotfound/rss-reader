@@ -11,10 +11,10 @@ const UNREAD_WINDOW = 30 * DAY; // 更舊的文章預設已讀，所以 60 天�
 const KEEP_AGE = 120 * DAY;
 const PER_FEED = 300;
 const PAGE = 60;
-const THEME_BG = { light: '#FAFAFA', sepia: '#F5F1E8', dark: '#121212' };
+const THEME_VARS = ['--bg', '--fg', '--fg2', '--fg3', '--line', '--hover', '--active', '--accent', '--accent-soft', '--star', '--danger'];
 
 const prefs = (() => {
-  const d = { theme: 'light', font: 'serif', size: 18, lh: 1.8, thumbs: false, side: true, collapsed: [] };
+  const d = { theme: 'light', font: 'serif', size: 18, lh: 1.8, thumbs: false, side: true, collapsed: [], custom: [] };
   try { return { ...d, ...JSON.parse(localStorage.getItem('rss-prefs')) }; } catch { return d; }
 })();
 const savePrefs = () => localStorage.setItem('rss-prefs', JSON.stringify(prefs));
@@ -442,6 +442,7 @@ async function refreshFeed(f) {
   const parsed = await parseFeed(await decodeBody(res), f.url, f.id);
   const cutoff = Date.now() - KEEP_AGE;
   const fresh = [...new Map(parsed.items.map(i => [i.id, i])).values()]
+    .sort((a, b) => b.published - a.published).slice(0, PER_FEED)
     .filter(i => !S.articles.has(i.id) && i.published > cutoff);
   if (fresh.length) {
     await db.putArticles(fresh);
@@ -690,10 +691,11 @@ let serifLoaded = false;
 function applyPrefs() {
   const root = document.documentElement;
   root.dataset.theme = prefs.theme;
+  applyCustomTheme();
   root.style.setProperty('--read-font', prefs.font === 'sans' ? 'var(--sans)' : 'var(--serif)');
   root.style.setProperty('--fs', `${prefs.size}px`);
   root.style.setProperty('--lh', prefs.lh);
-  document.querySelector('meta[name="theme-color"]').content = THEME_BG[prefs.theme];
+  document.querySelector('meta[name="theme-color"]').content = getComputedStyle(root).getPropertyValue('--bg').trim();
   document.body.classList.toggle('side-collapsed', !prefs.side);
   // 沒有內建宋體的系統（Windows、Android）才會真的下載字型檔
   if (prefs.font === 'serif' && !serifLoaded) {
@@ -715,6 +717,86 @@ function setPref(key, value) {
   savePrefs();
   applyPrefs();
   if (key === 'thumbs') buildList();
+}
+
+/* ---------- 自訂配色 ---------- */
+let editingTheme = null;
+
+function applyCustomTheme() {
+  const t = prefs.custom.find(c => c.id === prefs.theme);
+  let el = $('#customTheme');
+  if (!t) return el?.remove();
+  if (!el) document.head.append(el = Object.assign(document.createElement('style'), { id: 'customTheme' }));
+  el.textContent = `[data-theme="${t.id}"] { ${t.css} }`;
+}
+
+// 依背景亮度決定 color-scheme，讓捲軸與表單元件跟著深淺
+function isDark(color) {
+  const probe = document.createElement('i');
+  probe.style.color = color || '';
+  if (!probe.style.color) return false;
+  document.body.append(probe);
+  const [r, g, b] = getComputedStyle(probe).color.match(/[\d.]+/g).map(Number);
+  probe.remove();
+  return r * .299 + g * .587 + b * .114 < 128;
+}
+
+// 只收 --變數，並擋掉 { } < 與換行，避免跳出宣告區塊改到版面
+function parseThemeCss(text) {
+  const vars = [...text.matchAll(/(--[\w-]+)\s*:\s*([^;{}<\n]+)/g)];
+  if (!vars.length) return '';
+  const bg = vars.findLast(m => m[1] === '--bg')?.[2].trim();
+  return [...vars.map(m => `${m[1]}: ${m[2].trim()};`), `color-scheme: ${isDark(bg) ? 'dark' : 'light'};`].join('\n');
+}
+
+function renderThemes() {
+  const seg = $('#customSeg');
+  seg.hidden = !prefs.custom.length;
+  seg.replaceChildren(...prefs.custom.map(t => {
+    const b = Object.assign(document.createElement('button'), { textContent: t.name, title: t.name });
+    b.dataset.v = t.id;
+    return b;
+  }));
+  $('#themes').replaceChildren(...prefs.custom.map(t => {
+    const li = document.createElement('li'), name = document.createElement('code');
+    const edit = Object.assign(document.createElement('button'), { type: 'button', className: 'btn link', textContent: '編輯' });
+    const del = Object.assign(document.createElement('button'), { type: 'button', className: 'icon-btn', title: '刪除', textContent: '×' });
+    name.textContent = t.name;
+    edit.dataset.editTheme = del.dataset.delTheme = t.id;
+    li.append(name, edit, del);
+    return li;
+  }));
+}
+
+// 沒在編輯時，預先帶入目前主題的變數當範本
+function resetThemeForm(t) {
+  editingTheme = t?.id || null;
+  const cs = getComputedStyle(document.documentElement);
+  $('#themeName').value = t?.name || '';
+  $('#themeCss').value = t ? t.css.replace(/\n?color-scheme:[^;]*;/, '') : THEME_VARS.map(v => `${v}: ${cs.getPropertyValue(v).trim()};`).join('\n');
+  $('[data-action="save-theme"]').textContent = t ? '儲存' : '新增';
+  $('[data-action="theme-cancel"]').hidden = !t;
+}
+
+function saveTheme() {
+  const name = $('#themeName').value.trim(), css = parseThemeCss($('#themeCss').value);
+  if (!name) return $('#themeName').focus();
+  if (!css) return toast('沒有讀到 CSS 變數，格式例如 --bg: #F0F4F0;');
+  const t = { id: editingTheme || `c-${Date.now().toString(36)}`, name, css };
+  prefs.custom = editingTheme ? prefs.custom.map(c => (c.id === t.id ? t : c)) : [...prefs.custom, t];
+  renderThemes();
+  setPref('theme', t.id);
+  resetThemeForm();
+  toast(`已套用「${name}」`);
+}
+
+function deleteTheme(id) {
+  const t = prefs.custom.find(c => c.id === id);
+  if (!confirm(`刪除配色「${t.name}」？`)) return;
+  prefs.custom = prefs.custom.filter(c => c !== t);
+  if (editingTheme === id) resetThemeForm();
+  renderThemes();
+  setPref('theme', prefs.theme === id ? 'light' : prefs.theme);
 }
 
 /* ---------- 手機分層導覽 ---------- */
@@ -764,7 +846,7 @@ const ACTIONS = {
   login: () => sync.login().catch(e => { $('#loginErr').textContent = e.message; }),
   logout: () => sync.logout().then(() => location.reload()),
   add: openAdd,
-  settings: () => { renderRules(); $('#dlgSettings').showModal(); },
+  settings: () => { renderRules(); resetThemeForm(); $('#dlgSettings').showModal(); },
   close: b => b.closest('dialog').close(),
   'toggle-sidebar': () => setPref('side', !prefs.side),
   back: () => history.back(),
@@ -783,6 +865,8 @@ const ACTIONS = {
   discover: runDiscover,
   'delete-feed': deleteFromDialog,
   'add-rule': addRule,
+  'save-theme': saveTheme,
+  'theme-cancel': () => resetThemeForm(),
   'export-opml': () => download(new File([buildOPML([...S.feeds.values()])], 'subscriptions.opml', { type: 'text/x-opml' })),
 };
 
@@ -880,6 +964,15 @@ $('#rules').addEventListener('click', e => {
   const id = e.target.closest('[data-del-rule]')?.dataset.delRule;
   if (id) sync.saveRules(S.rules.filter(r => r.id !== id));
 });
+$('#themes').addEventListener('click', e => {
+  const b = e.target.closest('[data-edit-theme], [data-del-theme]');
+  if (!b) return;
+  if (b.dataset.delTheme) return deleteTheme(b.dataset.delTheme);
+  resetThemeForm(prefs.custom.find(t => t.id === b.dataset.editTheme));
+  $('#themeCss').focus();
+});
+// 表單裡有其他 submit 按鈕，Enter 會誤觸，改成直接儲存
+$('#themeName').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); saveTheme(); } });
 
 const KEYS = { j: 'next', k: 'prev', m: 'read', s: 'star', f: 'fulltext', v: 'original', e: 'export', r: 'refresh', '[': 'toggle-sidebar' };
 document.addEventListener('keydown', e => {
@@ -904,7 +997,10 @@ document.addEventListener('keydown', e => {
 
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && S.ready) maybeRefresh(); });
 
+addEventListener('unhandledrejection', e => toast(`操作失敗：${e.reason?.message || e.reason}`));
+
 /* ---------- 啟動 ---------- */
+renderThemes();
 applyPrefs();
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');
 

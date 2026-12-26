@@ -55,10 +55,10 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .btn.danger { color: var(--danger); }
 .btn.link { border: 0; color: var(--accent); padding: 0 4px; height: auto; }
 
-input[type="url"], input[type="search"], input:not([type]), select {
+input[type="url"], input[type="search"], input:not([type]), select, textarea {
   height: 34px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: transparent; min-width: 0;
 }
-input:focus, select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 input[type="range"], input[type="checkbox"] { accent-color: var(--accent); }
 kbd { font: 11px var(--mono); color: var(--fg3); border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; }
 
@@ -196,6 +196,8 @@ body.side-collapsed #sidebar { visibility: hidden; }
 .seg { display: flex; border: 1px solid var(--line); border-radius: 8px; padding: 2px; gap: 2px; }
 .seg button { flex: 1; height: 28px; border: 0; border-radius: 6px; background: none; font-size: 13px; }
 .seg button.on { background: var(--active); font-weight: 600; }
+.seg.wrap { flex-wrap: wrap; }
+.seg.wrap button { flex-basis: 30%; min-width: 0; padding: 0 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .f-serif { font-family: var(--serif) !important; } .f-sans { font-family: var(--sans) !important; }
 .range { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--fg2); }
 .range input { flex: 1; }
@@ -229,6 +231,8 @@ body.side-collapsed #sidebar { visibility: hidden; }
 .rules li span { color: var(--fg2); white-space: nowrap; }
 .rule-add { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .rule-add input:not([type]) { flex: 1 1 180px; }
+.theme-edit { display: flex; flex-direction: column; gap: 8px; }
+.theme-edit textarea { height: auto; padding: 8px 10px; resize: vertical; font: 12px/1.6 var(--mono); }
 .keys { display: grid; grid-template-columns: repeat(4, auto 1fr); gap: 6px 10px; margin: 0; font-size: 13px; }
 .keys dt { font: 12px var(--mono); color: var(--fg); }
 .keys dd { margin: 0; color: var(--fg2); }
